@@ -1,18 +1,9 @@
 import { Router } from "express";
 
-export type Person = {
-  name: string;
-  age: number;
-};
+import { getPerson } from "../controllers/person.controller.js";
 
 const router = Router();
 
-router.get("/api/person", (_, res) => {
-  const person: Person = {
-    name: "John Doe",
-    age: 30
-  };
-  return res.status(200).json(person);
-});
+router.get("/api/person", getPerson);
 
 export { router as PERSON_ROUTER };

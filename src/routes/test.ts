@@ -1,9 +1,9 @@
 import { Router } from "express";
 
+import { getHelloWorld } from "../controllers/test.controller.js";
+
 const router = Router();
 
-router.get("/", (_, res) => {
-  return res.status(200).send({ message: "Hello World" });
-});
+router.get("/", getHelloWorld);
 
 export { router as TEST_ROUTER };

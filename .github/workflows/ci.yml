@@ -1,0 +1,134 @@
+name: CI & Release Pipeline
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: "26"
+
+jobs:
+  # ============================================================
+  # Stage 1: code-style & tests
+  # ============================================================
+  fmt-check:
+    name: Code Style — Format Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Initialize project
+        run: make init
+
+      - name: Check formatting
+        run: make fmt-check
+
+  lint-check:
+    name: Code Style — Lint Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Initialize project
+        run: make init
+
+      - name: Lint project
+        run: make lint
+
+  test-check:
+    name: Tests — Jest ESM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Initialize project
+        run: make init
+
+      - name: Run tests
+        run: make test
+
+  # ============================================================
+  # Stage 2: build
+  # ============================================================
+  build:
+    name: Build — TypeScript ESM
+    needs: [fmt-check, lint-check, test-check]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Initialize project
+        run: make init
+
+      - name: Build project
+        run: make build
+
+  # ============================================================
+  # Stage 3: promote (Post-Merge on main only)
+  # ============================================================
+  promote:
+    name: Promote — Release
+    needs: [build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository (full history & tags)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Install tools
+        run: make tools
+
+      - name: Bump version tag and create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          make promote
+          TAG=$(.bin/gitversion --prefix v show)
+          echo "Publishing tag: $TAG"
+          git push origin "$TAG"
+          gh release create "$TAG" --title "$TAG" --generate-notes

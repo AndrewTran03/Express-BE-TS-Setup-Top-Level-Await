@@ -1,99 +1,79 @@
-import dotenv from "dotenv";
-import path from "path";
+import "./env-resolution.js";
 
-import LOGGER from "./utils/logger.js";
+import { readdir } from "node:fs/promises";
+import http from "node:http";
 
-let ENV_FILE_PATH = "";
-if (process.env["NODE_ENV"] === "development") {
-  ENV_FILE_PATH = "../.env.development";
-} else if (process.env["NODE_ENV"] === "production" || process.env["NODE_ENV"] === "staging") {
-  ENV_FILE_PATH = "../../.env.production";
-} else {
-  LOGGER.error('Invalid configuration for the "NODE_ENV" variable:');
-  LOGGER.error(process.env["NODE_ENV"]);
-  process.exit(1);
-}
-
-const DIR_NAME = import.meta.dirname;
-LOGGER.info(`Current directory: ${DIR_NAME}`);
-
-LOGGER.debug(`Environment file path: ${ENV_FILE_PATH}`);
-
-const res = dotenv.config({
-  debug: true,
-  encoding: "utf8",
-  path: path.resolve(DIR_NAME, ENV_FILE_PATH),
-  override: true
-});
-
-LOGGER.debug(`Environment file path: ${util.inspect(res.parsed)}`);
-
-/* eslint-disable import/first */
-import bodyParser from "body-parser";
 import config from "config";
 import cors from "cors";
-import express, { NextFunction } from "express";
-import { readdir } from "fs/promises";
-import http from "http";
-import util from "util";
+import express from "express";
 
-import { Config } from "../config/types.js";
 import { APP_ROUTER } from "./routes/index.js";
+import { LogField, LOGGER } from "./shared/logging/index.js";
 
-// TEST CODE for "Top-Level Await"
-const files = await readdir(".");
-LOGGER.debug("Top-Level Await works!");
-LOGGER.debug(files);
-// LOGGER.debug("Files in the current directory:");
-// for (const file of files) {
-//   LOGGER.debug(file);
-// }
+let isShuttingDown = false;
 
-LOGGER.trace("Environment Variables:");
-LOGGER.trace(util.inspect(process.env, { depth: null }));
-
-LOGGER.trace("'Config' Internal Object Properties:");
-LOGGER.trace(util.inspect(config, { depth: null }));
-
-const { default: configVar } = await config.get<{ default: Config }>("variables");
-LOGGER.debug(typeof configVar);
-LOGGER.debug(configVar);
-
-// Fallback in case of invalid '.env.*' file configuration
-if (Object.values(config).includes("undefined")) {
-  LOGGER.error(".env File did NOT load correctly or improper setting of '.env' file properties");
-  LOGGER.error("Exiting server now before future crash...");
-  process.exit(1);
+function closeHttpServer(server: http.Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => {
+      resolve();
+    });
+  });
 }
 
-const app = express();
-app.use(bodyParser.json({ limit: "1mb" }));
-app.use(bodyParser.urlencoded({ limit: "1mb", extended: true }));
-app.use(cors({ credentials: true }));
-app.use(APP_ROUTER);
-app.use((_, res, next: NextFunction) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Request-Method", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, HEAD, TRACE, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept");
-  next();
-});
+async function gracefulShutdown(reason: string, httpServer: http.Server): Promise<void> {
+  if (isShuttingDown) {
+    return;
+  }
+  isShuttingDown = true;
 
-const server = http.createServer(app);
-LOGGER.trace(server);
-
-const backendServerPort = configVar.backendServerPort;
-const backendServerUrl = configVar.backendServerUrl;
-LOGGER.debug(`BACKEND SERVER PORT is...${backendServerPort} and BACKEND SERVER URL is...${backendServerUrl}`);
-
-// Check if backend port has been properly identified before starting Express backend server
-// Quit starting the server if not properly defined (AKA "undefined")
-if (!backendServerPort || backendServerPort.toString() === "undefined" || !parseInt(backendServerPort.toString())) {
-  LOGGER.error(`BACKEND SERVER PORT is not defined: ${backendServerPort}`);
-  process.exit(1);
+  LOGGER.info(`Received ${reason}. Shutting down gracefully...`);
+  await closeHttpServer(httpServer);
+  process.exit(0);
 }
 
-server.listen(backendServerPort, () => {
-  LOGGER.warn(`BACKEND SERVER PORT is...${backendServerPort}`);
-  LOGGER.info(`Server started on ${backendServerUrl}`);
-});
+function handleSignalFromOS(signal: string, httpServer: http.Server) {
+  gracefulShutdown(signal, httpServer).catch((err: unknown) => {
+    LOGGER.error(
+      `Error during ${signal} shutdown`,
+      LogField.error(err instanceof Error ? err : new Error(String(err)))
+    );
+    process.exit(1);
+  });
+}
+
+async function main() {
+  // Top-Level Await demonstration
+  const files = await readdir(".");
+  LOGGER.debug("Top-Level Await works!", LogField.array("files", files));
+
+  const frontendClientUrl = config.get<string>("frontendClientUrl");
+  const corsOptions: cors.CorsOptions = {
+    origin: [frontendClientUrl],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
+    credentials: true
+  };
+
+  const app = express();
+  app.use(express.json({ limit: "1mb" }));
+  app.use(express.urlencoded({ limit: "1mb", extended: true }));
+  app.use(cors(corsOptions));
+  app.use(APP_ROUTER);
+
+  const httpServer = http.createServer(app);
+
+  const backendServerPort = config.get<number>("backendServerPort");
+  const backendServerUrl = config.get<string>("backendServerUrl");
+
+  httpServer.listen(backendServerPort, () => {
+    LOGGER.info("Server started", LogField.string("url", backendServerUrl), LogField.int("port", backendServerPort));
+  });
+
+  process.on("SIGINT", () => handleSignalFromOS("SIGINT", httpServer));
+  process.on("SIGTERM", () => handleSignalFromOS("SIGTERM", httpServer));
+  httpServer.on("error", (err: Error) => {
+    LOGGER.error("HTTP server error", LogField.error(err));
+    handleSignalFromOS("HTTP_SERVER_ERROR", httpServer);
+  });
+}
+
+await main();

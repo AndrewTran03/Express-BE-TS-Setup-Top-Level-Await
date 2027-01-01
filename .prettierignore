@@ -1,2 +1,7 @@
-node_modules/
 dist/
+node_modules/
+logs/
+tests/coverage/
+package-lock.json
+.bin/
+tmp/
