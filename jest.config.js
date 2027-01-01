@@ -5,6 +5,7 @@ const config = {
   collectCoverageFrom: ["src/**/*.ts"],
   preset: "ts-jest/presets/default-esm",
   testEnvironment: "node",
+  testMatch: ["**/tests/**/*.test.ts", "**/src/**/*.test.ts", "**/src/**/*.spec.ts"],
   extensionsToTreatAsEsm: [".ts"],
   automock: false,
   clearMocks: true,

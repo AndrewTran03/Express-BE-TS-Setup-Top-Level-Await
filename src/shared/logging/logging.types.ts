@@ -1,15 +1,5 @@
 export type FieldValue =
-  | string
-  | number
-  | boolean
-  | bigint
-  | symbol
-  | null
-  | undefined
-  | Date
-  | Error
-  | object
-  | unknown[];
+  string | number | boolean | bigint | symbol | null | undefined | Date | Error | object | unknown[];
 
 export type Field = {
   readonly key: string;
